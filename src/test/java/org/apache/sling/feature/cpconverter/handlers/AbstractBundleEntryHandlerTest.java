@@ -19,6 +19,7 @@ package org.apache.sling.feature.cpconverter.handlers;
 import static org.junit.Assert.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -89,14 +90,14 @@ public abstract class AbstractBundleEntryHandlerTest {
     protected List<VaultPackage> interceptOpenedPackages() throws Exception {
         List<VaultPackage> openedPackages = new ArrayList<>();
         doAnswer(invocation -> {
-            VaultPackage vaultPackage = Mockito.spy((VaultPackage) invocation.callRealMethod());
+            VaultPackage vaultPackage = spy((VaultPackage) invocation.callRealMethod());
             openedPackages.add(vaultPackage);
             return vaultPackage;
         }).when(converter).open(any(File.class));
         return openedPackages;
     }
 
-    protected void assertAllOpenedPackagesClosed(List<VaultPackage> openedPackages) throws Exception {
+    protected void assertAllOpenedPackagesClosed(List<VaultPackage> openedPackages) {
         assertFalse("No content-packages were opened", openedPackages.isEmpty());
         for (VaultPackage vaultPackage : openedPackages) {
             verify(vaultPackage, times(1)).close();

@@ -912,7 +912,7 @@ public class ContentPackage2FeatureModelConverterTest extends AbstractConverterT
         }
     }
 
-    private static void closeAll(Collection<VaultPackage> vaultPackages) throws IOException {
+    private static void closeAll(Collection<VaultPackage> vaultPackages) {
         for (VaultPackage vaultPackage : vaultPackages) {
             vaultPackage.close();
         }
@@ -929,7 +929,7 @@ public class ContentPackage2FeatureModelConverterTest extends AbstractConverterT
         return openedPackages;
     }
 
-    private static void assertAllClosed(List<VaultPackage> openedPackages) throws Exception {
+    private static void assertAllClosed(List<VaultPackage> openedPackages) {
         assertFalse("No content-packages were opened", openedPackages.isEmpty());
         for (VaultPackage vaultPackage : openedPackages) {
             verify(vaultPackage, times(1)).close();

@@ -20,6 +20,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -35,7 +36,6 @@ import org.apache.sling.feature.cpconverter.artifacts.SimpleFolderArtifactsDeplo
 import org.apache.sling.feature.cpconverter.vltpkg.VaultPackageAssembler;
 import org.junit.Test;
 import org.junit.runner.RunWith;
-import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnitRunner;
 
 @RunWith(MockitoJUnitRunner.Silent.class)
@@ -48,7 +48,7 @@ public class SlingInitialContentBundleHandlerTest extends AbstractBundleEntryHan
         when(converter.getArtifactsDeployer()).thenReturn(new SimpleFolderArtifactsDeployer(tmpFolder.newFolder()));
         when(featuresManager.getNamespaceUriByPrefix()).thenReturn(Collections.singletonMap("granite", "http://www.adobe.com/jcr/granite/1.0"));
 
-        VaultPackageAssembler assembler = Mockito.mock(VaultPackageAssembler.class);
+        VaultPackageAssembler assembler = mock(VaultPackageAssembler.class);
         Properties props = new Properties();
         props.setProperty(PackageProperties.NAME_GROUP, "io.wcm");
         props.setProperty(PackageProperties.NAME_NAME, "handler.media");
@@ -57,7 +57,7 @@ public class SlingInitialContentBundleHandlerTest extends AbstractBundleEntryHan
         converter.setMainPackageAssembler(assembler);
         converter.setAclManager(new DefaultAclManager());
 
-        AbstractContentPackageHandler subPackageHandler = Mockito.mock(AbstractContentPackageHandler.class);
+        AbstractContentPackageHandler subPackageHandler = mock(AbstractContentPackageHandler.class);
         SlingInitialContentBundleHandler bundleHandler = new SlingInitialContentBundleHandler(subPackageHandler, SlingInitialContentPolicy.EXTRACT_AND_REMOVE);
         List<VaultPackage> openedPackages = interceptOpenedPackages();
 
