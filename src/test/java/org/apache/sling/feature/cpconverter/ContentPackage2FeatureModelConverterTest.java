@@ -1045,6 +1045,34 @@ public class ContentPackage2FeatureModelConverterTest extends AbstractConverterT
     }
 
     @Test
+    public void testConvertedPackageClosedWhenProcessingFails() throws Exception {
+        File outputDirectory = new File(System.getProperty("java.io.tmpdir"), getClass().getName() + '_' + System.currentTimeMillis());
+        try {
+            converter.setFeaturesManager(new DefaultFeaturesManager(true, 5, outputDirectory, null, null, new HashMap<>(), new DefaultAclManager()))
+                    .setBundlesDeployer(new LocalMavenRepositoryArtifactsDeployer(outputDirectory))
+                    .setContentTypePackagePolicy(PackagePolicy.PUT_IN_DEDICATED_FOLDER);
+
+            ContentPackage2FeatureModelConverter spiedConverter = spy(converter);
+            List<VaultPackage> openedPackages = interceptOpenedPackages(spiedConverter);
+
+            // without an unreferenced artifacts deployer the CONTENT package processing fails after the
+            // converted archive has already been opened; that archive must still be closed while unwinding
+            try {
+                spiedConverter.convert(load("test-content-package.zip"));
+                fail("Expected IllegalStateException for a missing unreferenced artifacts deployer");
+            } catch (IllegalStateException expected) {
+                // expected
+            }
+
+            assertAllClosed(openedPackages);
+        } finally {
+            if (outputDirectory.exists()) {
+                deleteDirTree(outputDirectory);
+            }
+        }
+    }
+
+    @Test
     public void testReplacedDuplicatePackageIsClosed() throws Exception {
         ContentPackage2FeatureModelConverter spiedConverter = spy(converter);
         List<VaultPackage> openedPackages = interceptOpenedPackages(spiedConverter);

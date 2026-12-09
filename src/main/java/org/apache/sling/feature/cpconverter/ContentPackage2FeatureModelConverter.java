@@ -513,44 +513,49 @@ public class ContentPackage2FeatureModelConverter extends BaseVaultPackageScanne
         File contentPackageArchive = assembler.createPackage();
 
         VaultPackage vaultPackage = open(contentPackageArchive);
+        try {
+            PackageType packageType = detectPackageType(vaultPackage);
 
-        PackageType packageType = detectPackageType(vaultPackage);
-
-        // SLING-8608 - Fail the conversion if the resulting attached content-package is MIXED type
-        if (PackageType.MIXED == packageType && failOnMixedPackages) {
-            throw new ConverterException("Generated content-package '"
-                    + vaultPackage.getId()
-                    + "' located in file "
-                    + contentPackageArchive
-                    + " is of MIXED type");
-        }
-
-        ArtifactId mvnPackageId = toArtifactId(vaultPackage.getId(), contentPackageArchive);
-        // special handling for converted packages of type content
-        if (PackageType.CONTENT == packageType) {
-            switch (contentTypePackagePolicy) {
-                case DROP:
-                    mutableContentsIds.put(vaultPackage.getId(), getDependencies(vaultPackage));
-                    logger.info("Dropping package of PackageType.CONTENT {} (content-package id: {})",
-                            mvnPackageId.getArtifactId(), vaultPackage.getId());
-                    break;
-                case PUT_IN_DEDICATED_FOLDER:
-                    mutableContentsIds.put(vaultPackage.getId(), getDependencies(vaultPackage));
-                    // deploy the new content-package to the unreferenced artifacts deployer
-                    if (unreferencedArtifactsDeployer == null) {
-                        throw new IllegalStateException("ContentTypePackagePolicy PUT_IN_DEDICATED_FOLDER requires a valid deployer ");
-                    }
-                    final String location = unreferencedArtifactsDeployer.deploy(new FileArtifactWriter(contentPackageArchive), runMode, mvnPackageId);
-                    logger.info("Put converted package of PackageType.CONTENT {} (content-package id: {}) at {} (not referenced in feature model)",
-                            mvnPackageId.getArtifactId(), vaultPackage.getId(), location);
-                    break;
-                case REFERENCE:
-                    deploy(assembler, mvnPackageId, runMode);
+            // SLING-8608 - Fail the conversion if the resulting attached content-package is MIXED type
+            if (PackageType.MIXED == packageType && failOnMixedPackages) {
+                throw new ConverterException("Generated content-package '"
+                        + vaultPackage.getId()
+                        + "' located in file "
+                        + contentPackageArchive
+                        + " is of MIXED type");
             }
-        } else {
-            deploy(assembler, mvnPackageId, runMode);
+
+            ArtifactId mvnPackageId = toArtifactId(vaultPackage.getId(), contentPackageArchive);
+            // special handling for converted packages of type content
+            if (PackageType.CONTENT == packageType) {
+                switch (contentTypePackagePolicy) {
+                    case DROP:
+                        mutableContentsIds.put(vaultPackage.getId(), getDependencies(vaultPackage));
+                        logger.info("Dropping package of PackageType.CONTENT {} (content-package id: {})",
+                                mvnPackageId.getArtifactId(), vaultPackage.getId());
+                        break;
+                    case PUT_IN_DEDICATED_FOLDER:
+                        mutableContentsIds.put(vaultPackage.getId(), getDependencies(vaultPackage));
+                        // deploy the new content-package to the unreferenced artifacts deployer
+                        if (unreferencedArtifactsDeployer == null) {
+                            throw new IllegalStateException("ContentTypePackagePolicy PUT_IN_DEDICATED_FOLDER requires a valid deployer ");
+                        }
+                        final String location = unreferencedArtifactsDeployer.deploy(new FileArtifactWriter(contentPackageArchive), runMode, mvnPackageId);
+                        logger.info("Put converted package of PackageType.CONTENT {} (content-package id: {}) at {} (not referenced in feature model)",
+                                mvnPackageId.getArtifactId(), vaultPackage.getId(), location);
+                        break;
+                    case REFERENCE:
+                        deploy(assembler, mvnPackageId, runMode);
+                }
+            } else {
+                deploy(assembler, mvnPackageId, runMode);
+            }
+            return vaultPackage;
+        } catch (IOException | ConverterException | RuntimeException e) {
+            // the caller only closes the returned package, so close it here if processing failed
+            closeQuietly(vaultPackage);
+            throw e;
         }
-        return vaultPackage;
     }
 
     public void deployPackages() {
