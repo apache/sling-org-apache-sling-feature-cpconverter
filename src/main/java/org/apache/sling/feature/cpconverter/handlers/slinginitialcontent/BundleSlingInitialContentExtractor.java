@@ -18,6 +18,7 @@ package org.apache.sling.feature.cpconverter.handlers.slinginitialcontent;
 
 import org.apache.commons.collections.CollectionUtils;
 import org.apache.jackrabbit.vault.packaging.PackageType;
+import org.apache.jackrabbit.vault.packaging.VaultPackage;
 import org.apache.sling.feature.cpconverter.ContentPackage2FeatureModelConverter;
 import org.apache.sling.feature.cpconverter.ConverterException;
 import org.apache.sling.feature.cpconverter.features.FeaturesManager;
@@ -114,7 +115,9 @@ public class BundleSlingInitialContentExtractor {
         for (Map.Entry<PackageType, VaultPackageAssembler> entry : assemblerProvider.getPackageAssemblerEntrySet()) {
             File packageFile = entry.getValue().createPackage();
             ContentPackage2FeatureModelConverter converter = context.getConverter();
-            converter.processSubPackage(context.getPath() + "-" + entry.getKey(), context.getRunMode(), converter.open(packageFile), false);
+            try (VaultPackage subPackage = converter.open(packageFile)) {
+                converter.processSubPackage(context.getPath() + "-" + entry.getKey(), context.getRunMode(), subPackage, false);
+            }
         }
         assemblerProvider.clear();
     }

@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
@@ -299,7 +300,19 @@ public class ContentPackage2FeatureModelConverter extends BaseVaultPackageScanne
     protected @NotNull Collection<VaultPackage> firstPass(@NotNull File... contentPackages) throws IOException, ConverterException {
         Map<PackageId, VaultPackage> idFileMap = new LinkedHashMap<>();
         Map<PackageId, VaultPackage> idPackageMapping = new ConcurrentHashMap<>();
+        try {
+            readAndOrderContentPackages(contentPackages, idFileMap, idPackageMapping);
+        } catch (IOException | ConverterException | RuntimeException e) {
+            closeQuietly(idFileMap.values());
+            closeQuietly(idPackageMapping.values());
+            throw e;
+        }
+        return idFileMap.values();
+    }
 
+    private void readAndOrderContentPackages(@NotNull File[] contentPackages,
+                                             @NotNull Map<PackageId, VaultPackage> idFileMap,
+                                             @NotNull Map<PackageId, VaultPackage> idPackageMapping) throws IOException, ConverterException {
         for (File contentPackage : contentPackages) {
             requireNonNull(contentPackage, "Null content-package can not be converted.");
 
@@ -310,7 +323,10 @@ public class ContentPackage2FeatureModelConverter extends BaseVaultPackageScanne
             logger.info("Reading content-package '{}'...", contentPackage);
 
             VaultPackage pack = open(contentPackage);
-            idPackageMapping.put(pack.getId(), pack);
+            VaultPackage replaced = idPackageMapping.put(pack.getId(), pack);
+            if (replaced != null) {
+                closeQuietly(replaced);
+            }
 
             // analyze sub-content packages in order to filter out
             // possible outdated conflicting packages
@@ -330,14 +346,30 @@ public class ContentPackage2FeatureModelConverter extends BaseVaultPackageScanne
         }
 
         logger.info("New content-package(s) order: {}", idFileMap.keySet());
+    }
 
-        return idFileMap.values();
+    private void closeQuietly(@NotNull Collection<VaultPackage> vaultPackages) {
+        for (VaultPackage vaultPackage : vaultPackages) {
+            closeQuietly(vaultPackage);
+        }
     }
 
     private void secondPass(@NotNull Collection<VaultPackage> orderedContentPackages) throws IOException, ConverterException {
+        Iterator<VaultPackage> packages = orderedContentPackages.iterator();
+        try {
+            processPackages(packages);
+        } finally {
+            while (packages.hasNext()) {
+                closeQuietly(packages.next());
+            }
+        }
+    }
+
+    private void processPackages(@NotNull Iterator<VaultPackage> packages) throws IOException, ConverterException {
         emitters.stream().forEach(PackagesEventsEmitter::start);
 
-        for (VaultPackage vaultPackage : orderedContentPackages) {
+        while (packages.hasNext()) {
+            VaultPackage vaultPackage = packages.next();
             try {
                 emitters.stream().forEach(e -> e.startPackage(vaultPackage));
                 setMainPackageAssembler(VaultPackageAssembler.create(this.getTempDirectory(), vaultPackage, removeInstallHooks, disablePackageTypeRecalculation));
@@ -373,11 +405,7 @@ public class ContentPackage2FeatureModelConverter extends BaseVaultPackageScanne
                 indexManager.reset();
                 assemblers.clear();
 
-                try {
-                    vaultPackage.close();
-                } catch (Exception e) {
-                    // close quietly
-                }
+                closeQuietly(vaultPackage);
             }
         }
 
@@ -385,6 +413,15 @@ public class ContentPackage2FeatureModelConverter extends BaseVaultPackageScanne
         mutableContentsIds.clear();
 
         emitters.stream().forEach(PackagesEventsEmitter::end);
+    }
+
+    // Logged, not rethrown: this runs in finally blocks and must not mask the original exception.
+    private void closeQuietly(@NotNull VaultPackage vaultPackage) {
+        try {
+            vaultPackage.close();
+        } catch (Exception e) {
+            logger.warn("Unable to close content-package", e);
+        }
     }
 
     private static void orderDependencies(@NotNull Map<PackageId, VaultPackage> idFileMap,

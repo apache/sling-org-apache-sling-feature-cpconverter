@@ -39,6 +39,7 @@ import java.util.Collections;
 import java.util.Dictionary;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
@@ -113,11 +114,13 @@ public class BundleEntryHandleSlingInitialContentTest extends AbstractBundleEntr
         
         handler.setBundleSlingInitialContentExtractor(extractor);
         handler.setSlingInitialContentPolicy(SlingInitialContentPolicy.EXTRACT_AND_REMOVE);
+        List<VaultPackage> openedPackages = interceptOpenedPackages();
         handler.handle("/jcr_root/apps/gav/install/io.wcm.handler.media-1.11.6.jar", archive, entry, converter);
         
         extractor.addRepoInitExtension(converter.getAssemblers(), featuresManager);
         
         converter.deployPackages();
+        assertAllOpenedPackagesClosed(openedPackages);
         // verify generated bundle
         try (JarFile jarFile = new JarFile(new File(targetFolder, "io.wcm.handler.media-1.11.6-cp2fm-converted.jar"))) {
             String bundleVersion = jarFile.getManifest().getMainAttributes().getValue(Constants.BUNDLE_VERSION);
