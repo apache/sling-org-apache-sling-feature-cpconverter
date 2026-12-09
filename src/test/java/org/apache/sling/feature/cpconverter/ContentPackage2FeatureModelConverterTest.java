@@ -21,15 +21,18 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -992,6 +995,53 @@ public class ContentPackage2FeatureModelConverterTest extends AbstractConverterT
 
         assertEquals(2, openedPackages.size());
         assertAllClosed(openedPackages);
+    }
+
+    @Test
+    public void testStartFailurePreservedWhenCloseFails() throws Exception {
+        ContentPackage2FeatureModelConverter spiedConverter = spy(converter);
+        List<VaultPackage> openedPackages = interceptOpenedPackages(spiedConverter);
+        PackagesEventsEmitter emitter = mock(PackagesEventsEmitter.class);
+        IllegalStateException startFailure = new IllegalStateException("start failure");
+        IllegalStateException closeFailure = new IllegalStateException("close failure");
+
+        doAnswer(invocation -> {
+            assertEquals(2, openedPackages.size());
+            doAnswer(closeInvocation -> {
+                closeInvocation.callRealMethod();
+                throw closeFailure;
+            }).when(openedPackages.get(0)).close();
+            throw startFailure;
+        }).when(emitter).start();
+        spiedConverter.setEmitter(emitter);
+
+        try {
+            spiedConverter.convert(load("test_c-1.0.zip", "test_b-1.0.zip"));
+            fail("Expected emitter start failure");
+        } catch (IllegalStateException actual) {
+            assertSame(startFailure, actual);
+        }
+
+        // the failing close must not prevent the remaining package from being closed
+        assertAllClosed(openedPackages);
+        verify(emitter, never()).startPackage(any(VaultPackage.class));
+    }
+
+    @Test
+    public void testPackageWithoutIdIsClosedWhenRegistrationFails() throws Exception {
+        ContentPackage2FeatureModelConverter spiedConverter = spy(converter);
+        VaultPackage vaultPackage = mock(VaultPackage.class);
+        when(vaultPackage.getId()).thenReturn(null);
+        doAnswer(invocation -> vaultPackage).when(spiedConverter).open(any(File.class));
+
+        try {
+            spiedConverter.firstPass(load("test_c-1.0.zip"));
+            fail("Expected NullPointerException for a package without id");
+        } catch (NullPointerException expected) {
+            // ConcurrentHashMap rejects the null key before the package is registered
+        }
+
+        verify(vaultPackage).close();
     }
 
     @Test

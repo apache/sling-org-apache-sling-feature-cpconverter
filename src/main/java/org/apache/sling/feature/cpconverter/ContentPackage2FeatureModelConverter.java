@@ -323,9 +323,16 @@ public class ContentPackage2FeatureModelConverter extends BaseVaultPackageScanne
             logger.info("Reading content-package '{}'...", contentPackage);
 
             VaultPackage pack = open(contentPackage);
-            VaultPackage replaced = idPackageMapping.put(pack.getId(), pack);
-            if (replaced != null) {
-                closeQuietly(replaced);
+            try {
+                VaultPackage replaced = idPackageMapping.put(pack.getId(), pack);
+                if (replaced != null) {
+                    closeQuietly(replaced);
+                }
+            } catch (RuntimeException e) {
+                // e.g. a package with a valid filter but without group/name has a null id and ConcurrentHashMap
+                // rejects the null key: at this point the package is in neither map, so firstPass would leak it.
+                closeQuietly(pack);
+                throw e;
             }
 
             // analyze sub-content packages in order to filter out
@@ -420,8 +427,21 @@ public class ContentPackage2FeatureModelConverter extends BaseVaultPackageScanne
         try {
             vaultPackage.close();
         } catch (Exception e) {
-            logger.warn("Unable to close content-package", e);
+            logger.warn("Unable to close content-package '{}'", packageIdentity(vaultPackage), e);
         }
+    }
+
+    private @NotNull String packageIdentity(@NotNull VaultPackage vaultPackage) {
+        try {
+            PackageId id = vaultPackage.getId();
+            if (id != null) {
+                return id.toString();
+            }
+        } catch (RuntimeException e) {
+            logger.debug("Unable to determine the id of the content-package being closed", e);
+        }
+        File file = vaultPackage.getFile();
+        return file != null ? file.getPath() : "<unknown>";
     }
 
     private static void orderDependencies(@NotNull Map<PackageId, VaultPackage> idFileMap,
