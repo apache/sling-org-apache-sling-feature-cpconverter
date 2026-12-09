@@ -102,10 +102,10 @@ public class VaultPackageAssemblerTest {
         URL resource = VaultPackageAssemblerTest.class.getResource("../test-content-package.zip");
         File file = FileUtils.toFile(resource);
         try (VaultPackage openedPackage = new PackageManagerImpl().open(file)) {
-            VaultPackageAssembler assembler = VaultPackageAssembler.create(testDirectory, openedPackage, false, false);
+            VaultPackageAssembler createdAssembler = VaultPackageAssembler.create(testDirectory, openedPackage, false, false);
             PackageId packageId = openedPackage.getId();
             String fileName = packageId.toString().replaceAll("/", "-").replaceAll(":", "-");
-            File storingDirectory = new File(assembler.getTempDir(), fileName + "-deflated");
+            File storingDirectory = new File(createdAssembler.getTempDir(), fileName + "-deflated");
             assertTrue("Storing Directory for Vault Package does not exist", storingDirectory.exists());
         }
     }
