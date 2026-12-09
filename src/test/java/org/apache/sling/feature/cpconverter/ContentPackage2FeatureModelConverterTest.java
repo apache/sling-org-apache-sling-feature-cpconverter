@@ -22,6 +22,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
@@ -1015,12 +1016,9 @@ public class ContentPackage2FeatureModelConverterTest extends AbstractConverterT
         }).when(emitter).start();
         spiedConverter.setEmitter(emitter);
 
-        try {
-            spiedConverter.convert(load("test_c-1.0.zip", "test_b-1.0.zip"));
-            fail("Expected emitter start failure");
-        } catch (IllegalStateException actual) {
-            assertSame(startFailure, actual);
-        }
+        IllegalStateException actual = assertThrows(IllegalStateException.class,
+                () -> spiedConverter.convert(load("test_c-1.0.zip", "test_b-1.0.zip")));
+        assertSame(startFailure, actual);
 
         // the failing close must not prevent the remaining package from being closed
         assertAllClosed(openedPackages);
@@ -1034,12 +1032,8 @@ public class ContentPackage2FeatureModelConverterTest extends AbstractConverterT
         when(vaultPackage.getId()).thenReturn(null);
         doAnswer(invocation -> vaultPackage).when(spiedConverter).open(any(File.class));
 
-        try {
-            spiedConverter.firstPass(load("test_c-1.0.zip"));
-            fail("Expected NullPointerException for a package without id");
-        } catch (NullPointerException expected) {
-            // ConcurrentHashMap rejects the null key before the package is registered
-        }
+        // ConcurrentHashMap rejects the null key before the package is registered
+        assertThrows(NullPointerException.class, () -> spiedConverter.firstPass(load("test_c-1.0.zip")));
 
         verify(vaultPackage).close();
     }
@@ -1057,12 +1051,7 @@ public class ContentPackage2FeatureModelConverterTest extends AbstractConverterT
 
             // without an unreferenced artifacts deployer the CONTENT package processing fails after the
             // converted archive has already been opened; that archive must still be closed while unwinding
-            try {
-                spiedConverter.convert(load("test-content-package.zip"));
-                fail("Expected IllegalStateException for a missing unreferenced artifacts deployer");
-            } catch (IllegalStateException expected) {
-                // expected
-            }
+            assertThrows(IllegalStateException.class, () -> spiedConverter.convert(load("test-content-package.zip")));
 
             assertAllClosed(openedPackages);
         } finally {
