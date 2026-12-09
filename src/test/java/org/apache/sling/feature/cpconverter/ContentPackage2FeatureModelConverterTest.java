@@ -1016,8 +1016,9 @@ public class ContentPackage2FeatureModelConverterTest extends AbstractConverterT
         }).when(emitter).start();
         spiedConverter.setEmitter(emitter);
 
+        File[] contentPackages = load("test_c-1.0.zip", "test_b-1.0.zip");
         IllegalStateException actual = assertThrows(IllegalStateException.class,
-                () -> spiedConverter.convert(load("test_c-1.0.zip", "test_b-1.0.zip")));
+                () -> spiedConverter.convert(contentPackages));
         assertSame(startFailure, actual);
 
         // the failing close must not prevent the remaining package from being closed
@@ -1033,7 +1034,8 @@ public class ContentPackage2FeatureModelConverterTest extends AbstractConverterT
         doAnswer(invocation -> vaultPackage).when(spiedConverter).open(any(File.class));
 
         // ConcurrentHashMap rejects the null key before the package is registered
-        assertThrows(NullPointerException.class, () -> spiedConverter.firstPass(load("test_c-1.0.zip")));
+        File[] contentPackages = load("test_c-1.0.zip");
+        assertThrows(NullPointerException.class, () -> spiedConverter.firstPass(contentPackages));
 
         verify(vaultPackage).close();
     }
@@ -1051,7 +1053,8 @@ public class ContentPackage2FeatureModelConverterTest extends AbstractConverterT
 
             // without an unreferenced artifacts deployer the CONTENT package processing fails after the
             // converted archive has already been opened; that archive must still be closed while unwinding
-            assertThrows(IllegalStateException.class, () -> spiedConverter.convert(load("test-content-package.zip")));
+            File[] contentPackages = load("test-content-package.zip");
+            assertThrows(IllegalStateException.class, () -> spiedConverter.convert(contentPackages));
 
             assertAllClosed(openedPackages);
         } finally {
