@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
@@ -299,7 +300,19 @@ public class ContentPackage2FeatureModelConverter extends BaseVaultPackageScanne
     protected @NotNull Collection<VaultPackage> firstPass(@NotNull File... contentPackages) throws IOException, ConverterException {
         Map<PackageId, VaultPackage> idFileMap = new LinkedHashMap<>();
         Map<PackageId, VaultPackage> idPackageMapping = new ConcurrentHashMap<>();
+        try {
+            readAndOrderContentPackages(contentPackages, idFileMap, idPackageMapping);
+        } catch (IOException | ConverterException | RuntimeException e) {
+            closeQuietly(idFileMap.values());
+            closeQuietly(idPackageMapping.values());
+            throw e;
+        }
+        return idFileMap.values();
+    }
 
+    private void readAndOrderContentPackages(@NotNull File[] contentPackages,
+                                             @NotNull Map<PackageId, VaultPackage> idFileMap,
+                                             @NotNull Map<PackageId, VaultPackage> idPackageMapping) throws IOException, ConverterException {
         for (File contentPackage : contentPackages) {
             requireNonNull(contentPackage, "Null content-package can not be converted.");
 
@@ -310,7 +323,17 @@ public class ContentPackage2FeatureModelConverter extends BaseVaultPackageScanne
             logger.info("Reading content-package '{}'...", contentPackage);
 
             VaultPackage pack = open(contentPackage);
-            idPackageMapping.put(pack.getId(), pack);
+            try {
+                VaultPackage replaced = idPackageMapping.put(pack.getId(), pack);
+                if (replaced != null) {
+                    closeQuietly(replaced);
+                }
+            } catch (RuntimeException e) {
+                // e.g. a package with a valid filter but without group/name has a null id and ConcurrentHashMap
+                // rejects the null key: at this point the package is in neither map, so firstPass would leak it.
+                closeQuietly(pack);
+                throw e;
+            }
 
             // analyze sub-content packages in order to filter out
             // possible outdated conflicting packages
@@ -330,14 +353,30 @@ public class ContentPackage2FeatureModelConverter extends BaseVaultPackageScanne
         }
 
         logger.info("New content-package(s) order: {}", idFileMap.keySet());
+    }
 
-        return idFileMap.values();
+    private void closeQuietly(@NotNull Collection<VaultPackage> vaultPackages) {
+        for (VaultPackage vaultPackage : vaultPackages) {
+            closeQuietly(vaultPackage);
+        }
     }
 
     private void secondPass(@NotNull Collection<VaultPackage> orderedContentPackages) throws IOException, ConverterException {
+        Iterator<VaultPackage> packages = orderedContentPackages.iterator();
+        try {
+            processPackages(packages);
+        } finally {
+            while (packages.hasNext()) {
+                closeQuietly(packages.next());
+            }
+        }
+    }
+
+    private void processPackages(@NotNull Iterator<VaultPackage> packages) throws IOException, ConverterException {
         emitters.stream().forEach(PackagesEventsEmitter::start);
 
-        for (VaultPackage vaultPackage : orderedContentPackages) {
+        while (packages.hasNext()) {
+            VaultPackage vaultPackage = packages.next();
             try {
                 emitters.stream().forEach(e -> e.startPackage(vaultPackage));
                 setMainPackageAssembler(VaultPackageAssembler.create(this.getTempDirectory(), vaultPackage, removeInstallHooks, disablePackageTypeRecalculation));
@@ -373,11 +412,7 @@ public class ContentPackage2FeatureModelConverter extends BaseVaultPackageScanne
                 indexManager.reset();
                 assemblers.clear();
 
-                try {
-                    vaultPackage.close();
-                } catch (Exception e) {
-                    // close quietly
-                }
+                closeQuietly(vaultPackage);
             }
         }
 
@@ -385,6 +420,28 @@ public class ContentPackage2FeatureModelConverter extends BaseVaultPackageScanne
         mutableContentsIds.clear();
 
         emitters.stream().forEach(PackagesEventsEmitter::end);
+    }
+
+    // Logged, not rethrown: this runs in finally blocks and must not mask the original exception.
+    private void closeQuietly(@NotNull VaultPackage vaultPackage) {
+        try {
+            vaultPackage.close();
+        } catch (Exception e) {
+            logger.warn("Unable to close content-package '{}'", packageIdentity(vaultPackage), e);
+        }
+    }
+
+    private @NotNull String packageIdentity(@NotNull VaultPackage vaultPackage) {
+        try {
+            PackageId id = vaultPackage.getId();
+            if (id != null) {
+                return id.toString();
+            }
+        } catch (RuntimeException e) {
+            logger.debug("Unable to determine the id of the content-package being closed", e);
+        }
+        File file = vaultPackage.getFile();
+        return file != null ? file.getPath() : "<unknown>";
     }
 
     private static void orderDependencies(@NotNull Map<PackageId, VaultPackage> idFileMap,
@@ -456,44 +513,49 @@ public class ContentPackage2FeatureModelConverter extends BaseVaultPackageScanne
         File contentPackageArchive = assembler.createPackage();
 
         VaultPackage vaultPackage = open(contentPackageArchive);
+        try {
+            PackageType packageType = detectPackageType(vaultPackage);
 
-        PackageType packageType = detectPackageType(vaultPackage);
-
-        // SLING-8608 - Fail the conversion if the resulting attached content-package is MIXED type
-        if (PackageType.MIXED == packageType && failOnMixedPackages) {
-            throw new ConverterException("Generated content-package '"
-                    + vaultPackage.getId()
-                    + "' located in file "
-                    + contentPackageArchive
-                    + " is of MIXED type");
-        }
-
-        ArtifactId mvnPackageId = toArtifactId(vaultPackage.getId(), contentPackageArchive);
-        // special handling for converted packages of type content
-        if (PackageType.CONTENT == packageType) {
-            switch (contentTypePackagePolicy) {
-                case DROP:
-                    mutableContentsIds.put(vaultPackage.getId(), getDependencies(vaultPackage));
-                    logger.info("Dropping package of PackageType.CONTENT {} (content-package id: {})",
-                            mvnPackageId.getArtifactId(), vaultPackage.getId());
-                    break;
-                case PUT_IN_DEDICATED_FOLDER:
-                    mutableContentsIds.put(vaultPackage.getId(), getDependencies(vaultPackage));
-                    // deploy the new content-package to the unreferenced artifacts deployer
-                    if (unreferencedArtifactsDeployer == null) {
-                        throw new IllegalStateException("ContentTypePackagePolicy PUT_IN_DEDICATED_FOLDER requires a valid deployer ");
-                    }
-                    final String location = unreferencedArtifactsDeployer.deploy(new FileArtifactWriter(contentPackageArchive), runMode, mvnPackageId);
-                    logger.info("Put converted package of PackageType.CONTENT {} (content-package id: {}) at {} (not referenced in feature model)",
-                            mvnPackageId.getArtifactId(), vaultPackage.getId(), location);
-                    break;
-                case REFERENCE:
-                    deploy(assembler, mvnPackageId, runMode);
+            // SLING-8608 - Fail the conversion if the resulting attached content-package is MIXED type
+            if (PackageType.MIXED == packageType && failOnMixedPackages) {
+                throw new ConverterException("Generated content-package '"
+                        + vaultPackage.getId()
+                        + "' located in file "
+                        + contentPackageArchive
+                        + " is of MIXED type");
             }
-        } else {
-            deploy(assembler, mvnPackageId, runMode);
+
+            ArtifactId mvnPackageId = toArtifactId(vaultPackage.getId(), contentPackageArchive);
+            // special handling for converted packages of type content
+            if (PackageType.CONTENT == packageType) {
+                switch (contentTypePackagePolicy) {
+                    case DROP:
+                        mutableContentsIds.put(vaultPackage.getId(), getDependencies(vaultPackage));
+                        logger.info("Dropping package of PackageType.CONTENT {} (content-package id: {})",
+                                mvnPackageId.getArtifactId(), vaultPackage.getId());
+                        break;
+                    case PUT_IN_DEDICATED_FOLDER:
+                        mutableContentsIds.put(vaultPackage.getId(), getDependencies(vaultPackage));
+                        // deploy the new content-package to the unreferenced artifacts deployer
+                        if (unreferencedArtifactsDeployer == null) {
+                            throw new IllegalStateException("ContentTypePackagePolicy PUT_IN_DEDICATED_FOLDER requires a valid deployer ");
+                        }
+                        final String location = unreferencedArtifactsDeployer.deploy(new FileArtifactWriter(contentPackageArchive), runMode, mvnPackageId);
+                        logger.info("Put converted package of PackageType.CONTENT {} (content-package id: {}) at {} (not referenced in feature model)",
+                                mvnPackageId.getArtifactId(), vaultPackage.getId(), location);
+                        break;
+                    case REFERENCE:
+                        deploy(assembler, mvnPackageId, runMode);
+                }
+            } else {
+                deploy(assembler, mvnPackageId, runMode);
+            }
+            return vaultPackage;
+        } catch (IOException | ConverterException | RuntimeException e) {
+            // the caller only closes the returned package, so close it here if processing failed
+            closeQuietly(vaultPackage);
+            throw e;
         }
-        return vaultPackage;
     }
 
     public void deployPackages() {

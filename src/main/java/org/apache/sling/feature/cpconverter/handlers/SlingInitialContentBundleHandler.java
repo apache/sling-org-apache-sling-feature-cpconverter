@@ -18,6 +18,7 @@ package org.apache.sling.feature.cpconverter.handlers;
 
 
 import org.apache.jackrabbit.vault.packaging.PackageType;
+import org.apache.jackrabbit.vault.packaging.VaultPackage;
 import org.apache.sling.feature.Artifact;
 import org.apache.sling.feature.ArtifactId;
 import org.apache.sling.feature.cpconverter.ContentPackage2FeatureModelConverter;
@@ -62,7 +63,9 @@ public class SlingInitialContentBundleHandler extends BundleEntryHandler {
             for (java.util.Map.Entry<PackageType, VaultPackageAssembler> entry : assemblerProvider.getPackageAssemblerEntrySet()) {
                 File packageFile = entry.getValue().createPackage();
                 ContentPackage2FeatureModelConverter converter = context.getConverter();
-                handler.processSubPackage(context.getPath() + "-" + entry.getKey(), context.getRunMode(), converter.open(packageFile), converter, true);
+                try (VaultPackage subPackage = converter.open(packageFile)) {
+                    handler.processSubPackage(context.getPath() + "-" + entry.getKey(), context.getRunMode(), subPackage, converter, true);
+                }
             }
         }
     }

@@ -16,11 +16,21 @@
  */
 package org.apache.sling.feature.cpconverter.handlers;
 
+import static org.junit.Assert.assertFalse;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 
 import org.apache.jackrabbit.vault.fs.io.Archive;
+import org.apache.jackrabbit.vault.packaging.VaultPackage;
 import org.apache.sling.feature.cpconverter.ContentPackage2FeatureModelConverter;
 import org.apache.sling.feature.cpconverter.artifacts.ArtifactsDeployer;
 import org.apache.sling.feature.cpconverter.features.FeaturesManager;
@@ -72,6 +82,26 @@ public abstract class AbstractBundleEntryHandlerTest {
     @After
     public void tearDown() throws IOException {
         converter.close();
+    }
+
+    /**
+     * Records every {@link VaultPackage} opened through the converter, wrapped in a spy to verify closing.
+     */
+    protected List<VaultPackage> interceptOpenedPackages() throws Exception {
+        List<VaultPackage> openedPackages = new ArrayList<>();
+        doAnswer(invocation -> {
+            VaultPackage vaultPackage = spy((VaultPackage) invocation.callRealMethod());
+            openedPackages.add(vaultPackage);
+            return vaultPackage;
+        }).when(converter).open(any(File.class));
+        return openedPackages;
+    }
+
+    protected void assertAllOpenedPackagesClosed(List<VaultPackage> openedPackages) {
+        assertFalse("No content-packages were opened", openedPackages.isEmpty());
+        for (VaultPackage vaultPackage : openedPackages) {
+            verify(vaultPackage, times(1)).close();
+        }
     }
 
 }

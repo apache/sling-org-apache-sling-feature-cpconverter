@@ -52,6 +52,8 @@ public class VaultPackageAssemblerTest {
 
     private VaultPackageAssembler assembler;
 
+    private VaultPackage vaultPackage;
+
     private final String resourceLocation;
 
     public VaultPackageAssemblerTest(String resourceLocation) {
@@ -63,7 +65,7 @@ public class VaultPackageAssemblerTest {
         URL resource = VaultPackageAssemblerTest.class.getResource("../test-content-package.zip");
         File file = FileUtils.toFile(resource);
  
-        VaultPackage vaultPackage = new PackageManagerImpl().open(file);
+        this.vaultPackage = new PackageManagerImpl().open(file);
 
         this.testDirectory = new File(System.getProperty("java.io.tmpdir"), getClass().getName() + '_' + System.currentTimeMillis());
         this.assembler = VaultPackageAssembler.create(testDirectory, vaultPackage, false, false);
@@ -71,6 +73,7 @@ public class VaultPackageAssemblerTest {
 
     @After
     public void tearDown() throws IOException {
+        this.vaultPackage.close();
         FileUtils.deleteDirectory(this.testDirectory);
     }
     
@@ -98,13 +101,13 @@ public class VaultPackageAssemblerTest {
         // This is just here to force the deletion
         URL resource = VaultPackageAssemblerTest.class.getResource("../test-content-package.zip");
         File file = FileUtils.toFile(resource);
-        VaultPackage vaultPackage = new PackageManagerImpl().open(file);
-
-        VaultPackageAssembler assembler = VaultPackageAssembler.create(testDirectory, vaultPackage, false, false);
-        PackageId packageId = vaultPackage.getId();
-        String fileName = packageId.toString().replaceAll("/", "-").replaceAll(":", "-");
-        File storingDirectory = new File(assembler.getTempDir(), fileName + "-deflated");
-        assertTrue("Storing Directory for Vault Package does not exist", storingDirectory.exists());
+        try (VaultPackage openedPackage = new PackageManagerImpl().open(file)) {
+            VaultPackageAssembler createdAssembler = VaultPackageAssembler.create(testDirectory, openedPackage, false, false);
+            PackageId packageId = openedPackage.getId();
+            String fileName = packageId.toString().replaceAll("/", "-").replaceAll(":", "-");
+            File storingDirectory = new File(createdAssembler.getTempDir(), fileName + "-deflated");
+            assertTrue("Storing Directory for Vault Package does not exist", storingDirectory.exists());
+        }
     }
 
     @Test

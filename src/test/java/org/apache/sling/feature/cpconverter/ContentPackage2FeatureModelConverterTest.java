@@ -21,11 +21,19 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -69,6 +77,7 @@ import org.apache.sling.feature.cpconverter.filtering.RegexBasedResourceFilter;
 import org.apache.sling.feature.cpconverter.handlers.DefaultEntryHandlersManager;
 import org.apache.sling.feature.cpconverter.handlers.EntryHandlersManager;
 import org.apache.sling.feature.cpconverter.vltpkg.DefaultPackagesEventsEmitter;
+import org.apache.sling.feature.cpconverter.vltpkg.PackagesEventsEmitter;
 import org.apache.sling.feature.io.json.FeatureJSONReader;
 import org.junit.After;
 import org.junit.Before;
@@ -534,8 +543,7 @@ public class ContentPackage2FeatureModelConverterTest extends AbstractConverterT
                     .convert(packageFile);
             
             File contentPackage = new File(outputDirectory, "asd/sample/embedded.test.app/0.0.0/embedded.test.app-0.0.0-cp2fm-converted.zip");
-            VaultPackage vaultPackage = new PackageManagerImpl().open(contentPackage);
-            String dependencies = vaultPackage.getProperties().getProperty(PackageProperties.NAME_DEPENDENCIES);
+            String dependencies = getDependencies(contentPackage);
             org.apache.jackrabbit.vault.packaging.Dependency dep = org.apache.jackrabbit.vault.packaging.Dependency.fromString(dependencies);
             PackageId targetId = PackageId.fromString("asd/sample:embedded.package.test:0.0.1-cp2fm-converted");
             assertTrue(dep.matches(targetId));
@@ -563,8 +571,7 @@ public class ContentPackage2FeatureModelConverterTest extends AbstractConverterT
                     .convert(packageFile);
             
             File contentPackage = new File(outputDirectory, "asd/sample/embedded.test.app/0.0.0/embedded.test.app-0.0.0-cp2fm-converted.zip");
-            VaultPackage vaultPackage = new PackageManagerImpl().open(contentPackage);
-            String dependencies = vaultPackage.getProperties().getProperty(PackageProperties.NAME_DEPENDENCIES);
+            String dependencies = getDependencies(contentPackage);
             org.apache.jackrabbit.vault.packaging.Dependency dep = org.apache.jackrabbit.vault.packaging.Dependency.fromString(dependencies);
             assertNull(dep);
         } finally {
@@ -903,16 +910,49 @@ public class ContentPackage2FeatureModelConverterTest extends AbstractConverterT
         }
     }
 
+    private static String getDependencies(File contentPackage) throws IOException {
+        try (VaultPackage vaultPackage = new PackageManagerImpl().open(contentPackage)) {
+            return vaultPackage.getProperties().getProperty(PackageProperties.NAME_DEPENDENCIES);
+        }
+    }
+
+    private static void closeAll(Collection<VaultPackage> vaultPackages) {
+        for (VaultPackage vaultPackage : vaultPackages) {
+            vaultPackage.close();
+        }
+    }
+
+    // Packages are read lazily by FileVault, so leaks are tracked at open() rather than at the read site.
+    private static List<VaultPackage> interceptOpenedPackages(ContentPackage2FeatureModelConverter spiedConverter) throws Exception {
+        List<VaultPackage> openedPackages = new ArrayList<>();
+        doAnswer(invocation -> {
+            VaultPackage vaultPackage = spy((VaultPackage) invocation.callRealMethod());
+            openedPackages.add(vaultPackage);
+            return vaultPackage;
+        }).when(spiedConverter).open(any(File.class));
+        return openedPackages;
+    }
+
+    private static void assertAllClosed(List<VaultPackage> openedPackages) {
+        assertFalse("No content-packages were opened", openedPackages.isEmpty());
+        for (VaultPackage vaultPackage : openedPackages) {
+            verify(vaultPackage, times(1)).close();
+        }
+    }
+
     @Test
     public void testPackageOrdering() throws Exception {
         File[] contentPackages = load(TEST_PACKAGES_INPUT);
 
         Collection<VaultPackage> ordered = converter.firstPass(contentPackages);
-
-        Iterator<VaultPackage> fileIt = ordered.iterator();
-        for (String expected : TEST_PACKAGES_OUTPUT) {
-            VaultPackage next = fileIt.next();
-            assertEquals(expected, next.getId().toString());
+        try {
+            Iterator<VaultPackage> fileIt = ordered.iterator();
+            for (String expected : TEST_PACKAGES_OUTPUT) {
+                VaultPackage next = fileIt.next();
+                assertEquals(expected, next.getId().toString());
+            }
+        } finally {
+            closeAll(ordered);
         }
     }
 
@@ -923,12 +963,129 @@ public class ContentPackage2FeatureModelConverterTest extends AbstractConverterT
     }
 
     @Test
+    public void testPackagesAreClosedWhenDependencyCycleDetected() throws Exception {
+        ContentPackage2FeatureModelConverter spiedConverter = spy(converter);
+        List<VaultPackage> openedPackages = interceptOpenedPackages(spiedConverter);
+        File[] contentPackages = load(TEST_PACKAGES_CYCLIC_DEPENDENCY);
+
+        try {
+            spiedConverter.firstPass(contentPackages);
+            fail("Expected ConverterException for cyclic dependency");
+        } catch (ConverterException expected) {
+            // expected
+        }
+
+        assertAllClosed(openedPackages);
+    }
+
+    @Test
+    public void testRemainingPackagesAreClosedWhenSecondPassFails() throws Exception {
+        ContentPackage2FeatureModelConverter spiedConverter = spy(converter);
+        List<VaultPackage> openedPackages = interceptOpenedPackages(spiedConverter);
+        PackagesEventsEmitter emitter = mock(PackagesEventsEmitter.class);
+        doThrow(new IllegalStateException("emitter failure")).when(emitter).startPackage(any(VaultPackage.class));
+        spiedConverter.setEmitter(emitter);
+        File[] contentPackages = load("test-content-package.zip", "test-content-package-2.zip");
+
+        try {
+            spiedConverter.convert(contentPackages);
+            fail("Expected IllegalStateException from emitter");
+        } catch (IllegalStateException expected) {
+            // expected
+        }
+
+        assertEquals(2, openedPackages.size());
+        assertAllClosed(openedPackages);
+    }
+
+    @Test
+    public void testStartFailurePreservedWhenCloseFails() throws Exception {
+        ContentPackage2FeatureModelConverter spiedConverter = spy(converter);
+        List<VaultPackage> openedPackages = interceptOpenedPackages(spiedConverter);
+        PackagesEventsEmitter emitter = mock(PackagesEventsEmitter.class);
+        IllegalStateException startFailure = new IllegalStateException("start failure");
+        IllegalStateException closeFailure = new IllegalStateException("close failure");
+
+        doAnswer(invocation -> {
+            assertEquals(2, openedPackages.size());
+            doAnswer(closeInvocation -> {
+                closeInvocation.callRealMethod();
+                throw closeFailure;
+            }).when(openedPackages.get(0)).close();
+            throw startFailure;
+        }).when(emitter).start();
+        spiedConverter.setEmitter(emitter);
+
+        File[] contentPackages = load("test_c-1.0.zip", "test_b-1.0.zip");
+        IllegalStateException actual = assertThrows(IllegalStateException.class,
+                () -> spiedConverter.convert(contentPackages));
+        assertSame(startFailure, actual);
+
+        // the failing close must not prevent the remaining package from being closed
+        assertAllClosed(openedPackages);
+        verify(emitter, never()).startPackage(any(VaultPackage.class));
+    }
+
+    @Test
+    public void testPackageWithoutIdIsClosedWhenRegistrationFails() throws Exception {
+        ContentPackage2FeatureModelConverter spiedConverter = spy(converter);
+        VaultPackage vaultPackage = mock(VaultPackage.class);
+        when(vaultPackage.getId()).thenReturn(null);
+        doAnswer(invocation -> vaultPackage).when(spiedConverter).open(any(File.class));
+
+        // ConcurrentHashMap rejects the null key before the package is registered
+        File[] contentPackages = load("test_c-1.0.zip");
+        assertThrows(NullPointerException.class, () -> spiedConverter.firstPass(contentPackages));
+
+        verify(vaultPackage).close();
+    }
+
+    @Test
+    public void testConvertedPackageClosedWhenProcessingFails() throws Exception {
+        File outputDirectory = new File(System.getProperty("java.io.tmpdir"), getClass().getName() + '_' + System.currentTimeMillis());
+        try {
+            converter.setFeaturesManager(new DefaultFeaturesManager(true, 5, outputDirectory, null, null, new HashMap<>(), new DefaultAclManager()))
+                    .setBundlesDeployer(new LocalMavenRepositoryArtifactsDeployer(outputDirectory))
+                    .setContentTypePackagePolicy(PackagePolicy.PUT_IN_DEDICATED_FOLDER);
+
+            ContentPackage2FeatureModelConverter spiedConverter = spy(converter);
+            List<VaultPackage> openedPackages = interceptOpenedPackages(spiedConverter);
+
+            // without an unreferenced artifacts deployer the CONTENT package processing fails after the
+            // converted archive has already been opened; that archive must still be closed while unwinding
+            File[] contentPackages = load("test-content-package.zip");
+            assertThrows(IllegalStateException.class, () -> spiedConverter.convert(contentPackages));
+
+            assertAllClosed(openedPackages);
+        } finally {
+            if (outputDirectory.exists()) {
+                deleteDirTree(outputDirectory);
+            }
+        }
+    }
+
+    @Test
+    public void testReplacedDuplicatePackageIsClosed() throws Exception {
+        ContentPackage2FeatureModelConverter spiedConverter = spy(converter);
+        List<VaultPackage> openedPackages = interceptOpenedPackages(spiedConverter);
+        File[] contentPackages = load("test-content-package.zip", "test-content-package.zip");
+
+        closeAll(spiedConverter.firstPass(contentPackages));
+
+        assertEquals(2, openedPackages.size());
+        assertAllClosed(openedPackages);
+    }
+
+    @Test
     public void includeLatestUpdatedContentPackagesOnly() throws Exception {
         File[] contentPackages = load("test-content-package.zip", "test-content-package-2.zip");
-        converter.firstPass(contentPackages);
-
-        assertTrue(converter.isSubContentPackageIncluded("/jcr_root/etc/packages/asd/test-content-0.2.zip"));
-        assertFalse(converter.isSubContentPackageIncluded("/jcr_root/etc/packages/asd/test-content.zip"));
+        Collection<VaultPackage> ordered = converter.firstPass(contentPackages);
+        try {
+            assertTrue(converter.isSubContentPackageIncluded("/jcr_root/etc/packages/asd/test-content-0.2.zip"));
+            assertFalse(converter.isSubContentPackageIncluded("/jcr_root/etc/packages/asd/test-content.zip"));
+        } finally {
+            closeAll(ordered);
+        }
     }
 
     @Test
@@ -1000,8 +1157,7 @@ public class ContentPackage2FeatureModelConverterTest extends AbstractConverterT
             assertEquals("my_packages:test_b:zip:cp2fm-converted:1.0", artifacts.iterator().next().getId().toString());
 
             File contentPackage = new File(outputDirectory, "my_packages/test_b/1.0/test_b-1.0-cp2fm-converted.zip");
-            VaultPackage vaultPackage = new PackageManagerImpl().open(contentPackage);
-            String dependencies = vaultPackage.getProperties().getProperty(PackageProperties.NAME_DEPENDENCIES);
+            String dependencies = getDependencies(contentPackage);
             assertEquals("my_packages:test_c", dependencies);
         }
         finally {
@@ -1033,8 +1189,7 @@ public class ContentPackage2FeatureModelConverterTest extends AbstractConverterT
             assertTrue(artifacts.containsExact(ArtifactId.fromMvnId("my_packages:test_b:zip:cp2fm-converted:1.0")));
 
             File contentPackage = new File(outputDirectory, "my_packages/test_b/1.0/test_b-1.0-cp2fm-converted.zip");
-            VaultPackage vaultPackage = new PackageManagerImpl().open(contentPackage);
-            String dependencies = vaultPackage.getProperties().getProperty(PackageProperties.NAME_DEPENDENCIES);
+            String dependencies = getDependencies(contentPackage);
             assertEquals("my_packages:test_sub:[1.0-cp2fm-converted,1.0-cp2fm-converted]", dependencies);
         }
         finally {
@@ -1065,7 +1220,9 @@ public class ContentPackage2FeatureModelConverterTest extends AbstractConverterT
     
             File converted = new File(unrefOutputDir, "my_packages/demo-cp/0.0.0/demo-cp-0.0.0-cp2fm-converted.zip");
     
-            assertEquals(PackageType.CONTENT, converter.open(converted).getProperties().getPackageType());
+            try (VaultPackage vaultPackage = converter.open(converted)) {
+                assertEquals(PackageType.CONTENT, vaultPackage.getProperties().getPackageType());
+            }
             try (FileReader reader = new FileReader(new File(outputDirectory, "content-packages.csv"))){
                 assertTrue(IOUtils.readLines(reader).get(2).contains("my_packages:demo-cp,CONTENT"));
             }    
